@@ -4,9 +4,13 @@
 package jwt
 
 import (
+	"crypto/ecdsa"
+	"crypto/ed25519"
+	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/rsa"
 	"crypto/x509"
+	"encoding/base64"
 	"encoding/pem"
 	"fmt"
 	"strings"
@@ -15,8 +19,8 @@ import (
 
 	"github.com/ory/fosite/internal/gen"
 
-	"github.com/go-jose/go-jose/v3"
-	"github.com/go-jose/go-jose/v3/jwt"
+	"github.com/go-jose/go-jose/v4"
+	"github.com/go-jose/go-jose/v4/jwt"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -54,7 +58,7 @@ func TestUnsignedToken(t *testing.T) {
 			parts := strings.Split(rawToken, ".")
 			require.Len(t, parts, 3)
 			require.Empty(t, parts[2])
-			tk, err := jwt.ParseSigned(rawToken)
+			tk, err := jwt.ParseSigned(rawToken, SignatureAlgorithms())
 			require.NoError(t, err)
 			require.Len(t, tk.Headers, 1)
 			require.Equal(t, tc.expectedType, tk.Headers[0].ExtraHeaders[jose.HeaderKey("typ")])
@@ -82,13 +86,73 @@ func TestJWTHeaders(t *testing.T) {
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
 			rawToken := makeSampleTokenWithCustomHeaders(nil, jose.RS256, tc.jwtHeaders, gen.MustRSAKey())
-			tk, err := jwt.ParseSigned(rawToken)
+			tk, err := jwt.ParseSigned(rawToken, SignatureAlgorithms())
 			require.NoError(t, err)
 			require.Len(t, tk.Headers, 1)
 			require.Equal(t, tk.Headers[0].Algorithm, "RS256")
 			require.Equal(t, tc.expectedType, tk.Headers[0].ExtraHeaders[jose.HeaderKey("typ")])
 		})
 	}
+}
+
+func TestParseAcceptsSignatureAlgorithms(t *testing.T) {
+	rsaKey, err := rsa.GenerateKey(rand.Reader, 2048)
+	require.NoError(t, err)
+	es384Key, err := ecdsa.GenerateKey(elliptic.P384(), rand.Reader)
+	require.NoError(t, err)
+	es256Key, es512Key := gen.MustES256Key(), gen.MustES521Key()
+	edPublic, edPrivate, err := ed25519.GenerateKey(rand.Reader)
+	require.NoError(t, err)
+	secret := make([]byte, 64)
+	_, err = rand.Read(secret)
+	require.NoError(t, err)
+
+	for _, tc := range []struct {
+		alg       jose.SignatureAlgorithm
+		signKey   interface{}
+		verifyKey interface{}
+	}{
+		{jose.EdDSA, edPrivate, edPublic},
+		{jose.HS256, secret, secret},
+		{jose.HS384, secret, secret},
+		{jose.HS512, secret, secret},
+		{jose.RS256, rsaKey, &rsaKey.PublicKey},
+		{jose.RS384, rsaKey, &rsaKey.PublicKey},
+		{jose.RS512, rsaKey, &rsaKey.PublicKey},
+		{jose.ES256, es256Key, &es256Key.PublicKey},
+		{jose.ES384, es384Key, &es384Key.PublicKey},
+		{jose.ES512, es512Key, &es512Key.PublicKey},
+		{jose.PS256, rsaKey, &rsaKey.PublicKey},
+		{jose.PS384, rsaKey, &rsaKey.PublicKey},
+		{jose.PS512, rsaKey, &rsaKey.PublicKey},
+	} {
+		t.Run(string(tc.alg), func(t *testing.T) {
+			rawToken := makeSampleToken(MapClaims{"sub": "subject"}, tc.alg, tc.signKey)
+			// A JSON Web Key, since ParseWithClaims passes go-jose a pointer and it takes no *[]byte or *ed25519.PublicKey.
+			verifyKey := jose.JSONWebKey{Key: tc.verifyKey}
+			token, err := ParseWithClaims(rawToken, MapClaims{}, func(*Token) (interface{}, error) { return verifyKey, nil })
+			require.NoError(t, err)
+			assert.True(t, token.Valid())
+		})
+	}
+}
+
+func TestParseRejectsAnUnlistedAlgorithm(t *testing.T) {
+	segment := func(s string) string { return base64.RawURLEncoding.EncodeToString([]byte(s)) }
+	rawToken := segment(`{"alg":"ES256K","typ":"JWT"}`) + "." + segment(`{"sub":"subject"}`) + "." + segment("signature")
+
+	_, err := ParseWithClaims(rawToken, MapClaims{}, func(*Token) (interface{}, error) { return &gen.MustRSAKey().PublicKey, nil })
+
+	var ve *ValidationError
+	require.ErrorAs(t, err, &ve)
+	assert.True(t, ve.Has(ValidationErrorMalformed))
+}
+
+func TestCallersCannotChangeSignatureAlgorithms(t *testing.T) {
+	algs := SignatureAlgorithms()
+	algs[0] = "ES256K"
+
+	assert.Equal(t, jose.EdDSA, SignatureAlgorithms()[0])
 }
 
 var keyFuncError error = fmt.Errorf("error loading key")

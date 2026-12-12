@@ -10,7 +10,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/go-jose/go-jose/v3"
+	"github.com/go-jose/go-jose/v4"
+	"github.com/go-jose/go-jose/v4/cryptosigner"
 
 	"github.com/ory/fosite/internal/gen"
 
@@ -177,6 +178,35 @@ func TestGenerateJWT(t *testing.T) {
 			sig, err = tc.strategy.Validate(context.TODO(), token)
 			require.Error(t, err)
 			require.Empty(t, sig, "%s", err)
+		})
+	}
+}
+
+func TestOpaqueSignerIssuesTokens(t *testing.T) {
+	for _, tc := range []struct {
+		d      string
+		signer jose.OpaqueSigner
+		alg    jose.SignatureAlgorithm
+	}{
+		{d: "RSA", signer: cryptosigner.Opaque(gen.MustRSAKey()), alg: jose.RS256},
+		{d: "ECDSA", signer: cryptosigner.Opaque(gen.MustES256Key()), alg: jose.ES256},
+	} {
+		t.Run(tc.d, func(t *testing.T) {
+			strategy := &DefaultSigner{GetPrivateKey: func(_ context.Context) (interface{}, error) {
+				return tc.signer, nil
+			}}
+
+			token, sig, err := strategy.Generate(context.TODO(), (&JWTClaims{ExpiresAt: time.Now().UTC().Add(time.Hour)}).ToMapClaims(), header)
+			require.NoError(t, err)
+
+			validated, err := strategy.Validate(context.TODO(), token)
+			require.NoError(t, err)
+			assert.Equal(t, sig, validated)
+
+			decoded, err := strategy.Decode(context.TODO(), token)
+			require.NoError(t, err)
+			assert.True(t, decoded.Valid())
+			assert.Equal(t, tc.alg, decoded.Method)
 		})
 	}
 }
