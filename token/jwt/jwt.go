@@ -14,7 +14,7 @@ import (
 	"crypto/sha256"
 	"strings"
 
-	"github.com/go-jose/go-jose/v3"
+	"github.com/go-jose/go-jose/v4"
 
 	"github.com/ory/x/errorsx"
 
@@ -56,15 +56,16 @@ func (j *DefaultSigner) Generate(ctx context.Context, claims MapClaims, header M
 	case *ecdsa.PrivateKey:
 		return generateToken(claims, header, jose.ES256, t)
 	case jose.OpaqueSigner:
+		// go-jose v4 refuses an opaque signer whose Public() holds a private key.
 		switch tt := t.Public().Key.(type) {
-		case *rsa.PrivateKey:
+		case *rsa.PublicKey:
 			alg := jose.RS256
 			if len(t.Algs()) > 0 {
 				alg = t.Algs()[0]
 			}
 
 			return generateToken(claims, header, alg, t)
-		case *ecdsa.PrivateKey:
+		case *ecdsa.PublicKey:
 			alg := jose.ES256
 			if len(t.Algs()) > 0 {
 				alg = t.Algs()[0]
