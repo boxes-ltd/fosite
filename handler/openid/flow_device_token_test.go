@@ -70,6 +70,11 @@ func TestDeviceToken_PopulateTokenEndpointResponse(t *testing.T) {
 		},
 	}
 
+	// The storage key is the signature of the device_code, so the session must be read and deleted under it
+	signature, err := h.DeviceCodeStrategy.DeviceCodeSignature(context.Background(), "ory_dc_stub.sigpart")
+	require.NoError(t, err)
+	require.NotEmpty(t, signature)
+
 	session := &DefaultSession{
 		Claims: &jwt.IDTokenClaims{
 			Subject: "foo",
@@ -205,7 +210,7 @@ func TestDeviceToken_PopulateTokenEndpointResponse(t *testing.T) {
 				GrantTypes: fosite.Arguments{"urn:ietf:params:oauth:grant-type:device_code"},
 				Request: fosite.Request{
 					Client:  client,
-					Form:    url.Values{"device_code": []string{"device_code"}},
+					Form:    url.Values{"device_code": []string{"ory_dc_stub.sigpart"}},
 					Session: session,
 				},
 			},
@@ -217,8 +222,8 @@ func TestDeviceToken_PopulateTokenEndpointResponse(t *testing.T) {
 						Session:      session,
 					},
 				}
-				store.EXPECT().GetOpenIDConnectSession(gomock.Any(), gomock.Any(), areq).Return(authreq, nil)
-				store.EXPECT().DeleteOpenIDConnectSession(gomock.Any(), gomock.Any()).Return(nil)
+				store.EXPECT().GetOpenIDConnectSession(gomock.Any(), signature, areq).Return(authreq, nil)
+				store.EXPECT().DeleteOpenIDConnectSession(gomock.Any(), signature).Return(nil)
 			},
 			check: func(t *testing.T, aresp *fosite.AccessResponse) {
 				assert.NotEmpty(t, aresp.GetExtra("id_token"))
