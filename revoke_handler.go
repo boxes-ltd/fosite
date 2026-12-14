@@ -115,6 +115,18 @@ func (f *Fosite) WriteRevocationResponse(ctx context.Context, rw http.ResponseWr
 
 		rw.WriteHeader(ErrInvalidClient.CodeField)
 		_, _ = rw.Write(js)
+	} else if errors.Is(err, ErrServerError) {
+		// Whether the client may revoke is unknown, so the token must not be reported revoked
+		rw.Header().Set("Content-Type", "application/json;charset=UTF-8")
+
+		js, err := json.Marshal(ErrServerError)
+		if err != nil {
+			http.Error(rw, fmt.Sprintf(`{"error": "%s"}`, err.Error()), http.StatusInternalServerError)
+			return
+		}
+
+		rw.WriteHeader(ErrServerError.CodeField)
+		_, _ = rw.Write(js)
 	} else {
 		// 200 OK
 		rw.WriteHeader(http.StatusOK)

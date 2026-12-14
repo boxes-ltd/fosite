@@ -198,7 +198,10 @@ func (f *Fosite) DefaultClientAuthenticationStrategy(ctx context.Context, r *htt
 	}
 
 	client, err := f.Store.GetClient(ctx, clientID)
-	if err != nil {
+	if errors.Is(err, ErrServerError) {
+		// The store could not look the client up, so whether it is valid is unknown
+		return nil, errorsx.WithStack(err)
+	} else if err != nil {
 		return nil, errorsx.WithStack(ErrInvalidClient.WithWrap(err).WithDebug(err.Error()))
 	}
 
